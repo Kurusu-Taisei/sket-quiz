@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -5,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>🐶SKET QUIZ🐶</title>
   <link rel="manifest" href="manifest.json" />
+
   <style>
     body {
       font-family: sans-serif;
@@ -13,10 +15,38 @@
       background-color: #f5f5f5;
     }
 
-    h2 {
-      font-size: 20px;
-      text-align: center;
-      margin-bottom: 5px;
+.header-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin-bottom: 5px;
+}
+
+  h2 {
+  font-size: 20px;
+  text-align: center;
+  margin: 0 auto;
+}
+
+    #learnedBtn {
+      position: absolute;
+  right: 0;
+      padding: 7px 12px;
+      border: none;
+      border-radius: 8px;
+      background-color: #ff9800;
+      color: white;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    #learnedBtn:disabled {
+      background-color: #aaa;
+      cursor: default;
+      opacity: 0.6;
     }
 
     #quizCount {
@@ -105,8 +135,14 @@
     }
   </style>
 </head>
+
 <body>
-  <h2>🐶SKET QUIZ🐶</h2>
+
+  <div class="header-row">
+    <h2>🐶SKET QUIZ🐶</h2>
+    <button id="learnedBtn" disabled>覚えた！</button>
+  </div>
+
   <div id="quizCount">🧮 出題数：0</div>
 
   <div id="display"></div>
@@ -137,6 +173,7 @@
     const tabButtons = document.querySelectorAll('.tab-button');
     const tabContents = document.querySelectorAll('.tab-content');
     const speakBtn = document.getElementById('speakBtn');
+    const learnedBtn = document.getElementById('learnedBtn');
     const pinponSound = document.getElementById('pinpon');
     const displayDiv = document.getElementById('display');
     const quizCountDiv = document.getElementById('quizCount');
@@ -151,45 +188,92 @@
     let autoAnswerTimeout = null;
     let totalQuizCount = 0;
 
+    // 覚えた問題をタブごとに保存するキー
+    function learnedStorageKey(tabIndex) {
+      return `learnedTab${tabIndex}`;
+    }
+
+    // 覚えた問題の一覧を取得
+    function getLearnedQuestions(tabIndex) {
+      try {
+        const saved = localStorage.getItem(learnedStorageKey(tabIndex));
+        return new Set(saved ? JSON.parse(saved) : []);
+      } catch (error) {
+        return new Set();
+      }
+    }
+
+    // 問題と答えを組み合わせて識別する
+    function getQuizKey(quiz) {
+      return JSON.stringify([
+        quiz.question.trim(),
+        quiz.answer.trim()
+      ]);
+    }
+
+    // 覚えた問題を保存
+    function saveLearnedQuestion(tabIndex, quiz) {
+      const learned = getLearnedQuestions(tabIndex);
+      learned.add(getQuizKey(quiz));
+
+      localStorage.setItem(
+        learnedStorageKey(tabIndex),
+        JSON.stringify([...learned])
+      );
+    }
+
+    // 問題文を解析
+    function parseQuiz(text) {
+      const lines = text.trim().split(/\r?\n/);
+      const quizArray = [];
+
+      for (let line of lines) {
+        const match = line.match(/^(.*?[？?])\s*(.+)$/);
+
+        if (match) {
+          quizArray.push({
+            question: match[1].trim(),
+            answer: match[2].trim()
+          });
+        }
+      }
+
+      return quizArray;
+    }
+
+    // タブごとの未習得問題数を更新
     function updateTabQuizCounts() {
       tabContents.forEach((tab, idx) => {
         const textarea = tab.querySelector('textarea');
-        const lines = textarea.value.trim().split(/\r?\n/);
-        let count = 0;
-        for (let line of lines) {
-          if (/^(.*?[？?])\s*(.+)$/.test(line)) {
-            count++;
-          }
-        }
+        const parsed = parseQuiz(textarea.value);
+        const learned = getLearnedQuestions(idx);
+
+        const remainingCount = parsed.filter(
+          quiz => !learned.has(getQuizKey(quiz))
+        ).length;
+
         const btn = tabButtons[idx];
         const counter = btn.querySelector('.quiz-counter');
+
         if (counter) {
-          counter.textContent = `(${count}問)`;
+          counter.textContent = `(${remainingCount}問)`;
         }
       });
     }
 
+    // 入力内容をタブごとに保存
     tabContents.forEach((tab, idx) => {
       const textarea = tab.querySelector('textarea');
+
       textarea.value = localStorage.getItem(`tab${idx}`) || "";
+
       textarea.addEventListener('input', () => {
         localStorage.setItem(`tab${idx}`, textarea.value);
         updateTabQuizCounts();
       });
     });
 
-    function parseQuiz(text) {
-      const lines = text.trim().split(/\r?\n/);
-      const quizArray = [];
-      for (let line of lines) {
-        const match = line.match(/^(.*?[？?])\s*(.+)$/);
-        if (match) {
-          quizArray.push({ question: match[1].trim(), answer: match[2].trim() });
-        }
-      }
-      return quizArray;
-    }
-
+    // シャッフル
     function shuffle(array) {
       for (let i = array.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -197,11 +281,15 @@
       }
     }
 
+    // 読み上げ
     function speak(text, onend = null) {
       if (synth.speaking) synth.cancel();
+
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'ja-JP';
+
       if (onend) utterance.onend = onend;
+
       synth.speak(utterance);
     }
 
@@ -209,121 +297,224 @@
       synth.cancel();
     }
 
+    // 自動回答タイマー
     function resetAutoAnswerTimeout(delayMs = 5000) {
-      if (autoAnswerTimeout) clearTimeout(autoAnswerTimeout);
+      if (autoAnswerTimeout) {
+        clearTimeout(autoAnswerTimeout);
+      }
+
       autoAnswerTimeout = setTimeout(() => {
-        if (step === 2) speakAnswer();
+        if (step === 2) {
+          speakAnswer();
+        }
       }, delayMs);
     }
 
-    function speakAnswer() {
-      if (currentAnswer) speak(currentAnswer);
-      displayCurrentQA();
-      step = 3;
-    }
-
+    // 問題と答えを表示
     function displayCurrentQA() {
-      displayDiv.innerHTML = `
-        <p class="question">📝 問題：${currentQuestion}</p>
-        <p class="answer">✅ 答え：${currentAnswer}</p>
-      `;
+      displayDiv.innerHTML = "";
+
+      const question = document.createElement('p');
+      question.className = 'question';
+      question.textContent = `📝 問題：${currentQuestion}`;
+
+      const answer = document.createElement('p');
+      answer.className = 'answer';
+      answer.textContent = `✅ 答え：${currentAnswer}`;
+
+      displayDiv.appendChild(question);
+      displayDiv.appendChild(answer);
     }
 
+    // 出題数を更新
     function updateQuizCount() {
       quizCountDiv.textContent = `🧮 出題数：${totalQuizCount}`;
     }
 
+    // 覚えたボタンの有効・無効
+    function updateLearnedButton() {
+      learnedBtn.disabled = !currentQuestion || step === 0;
+    }
+
+    // 現在の問題の答えを読み上げる
+    function speakAnswer() {
+      if (currentAnswer) {
+        speak(currentAnswer);
+      }
+
+      displayCurrentQA();
+      step = 3;
+      updateLearnedButton();
+    }
+
+    // 次の問題を開始
+    function startCurrentQuestion() {
+      if (currentIndex >= quizList.length) {
+        displayDiv.textContent = "🎉 全問終了しました！";
+        step = 0;
+        currentQuestion = "";
+        currentAnswer = "";
+        updateLearnedButton();
+        return;
+      }
+
+      const current = quizList[currentIndex];
+
+      currentQuestion = current.question;
+      currentAnswer = current.answer;
+
+      displayDiv.innerHTML = "";
+      step = 1;
+
+      updateLearnedButton();
+
+      speak("問題、" + currentQuestion, () => {
+        if (step === 1) {
+          setTimeout(() => {
+            if (step === 1) {
+              step = 2;
+              speakAnswer();
+            }
+          }, 3000);
+        }
+      });
+
+      totalQuizCount++;
+      updateQuizCount();
+    }
+
+    // タブ切り替え
     tabButtons.forEach(button => {
       button.addEventListener('click', () => {
         tabButtons.forEach(btn => btn.classList.remove('active'));
         tabContents.forEach(tab => tab.classList.remove('active'));
+
         const index = parseInt(button.dataset.index);
+
         tabButtons[index].classList.add('active');
         tabContents[index].classList.add('active');
+
         activeTabIndex = index;
+
         stopSpeaking();
-        if (autoAnswerTimeout) clearTimeout(autoAnswerTimeout);
+
+        if (autoAnswerTimeout) {
+          clearTimeout(autoAnswerTimeout);
+          autoAnswerTimeout = null;
+        }
+
         step = 0;
         quizList = [];
         currentIndex = 0;
         currentQuestion = "";
         currentAnswer = "";
+
         displayDiv.innerHTML = "";
+        updateLearnedButton();
       });
     });
 
+    // 肉球ボタン
     speakBtn.addEventListener('click', () => {
-      const activeTextarea = tabContents[activeTabIndex].querySelector('textarea');
+      const activeTextarea =
+        tabContents[activeTabIndex].querySelector('textarea');
+
       const text = activeTextarea.value;
+
       if (step === 0) {
         const parsed = parseQuiz(text);
-        if (parsed.length === 0) {
-          alert("有効な形式（？または?で区切られた1行）で問題を入力してください。\n例: 〇〇は何でしょう？ 答え");
+        const learned = getLearnedQuestions(activeTabIndex);
+
+        // 覚えた問題を除外
+        quizList = parsed.filter(
+          quiz => !learned.has(getQuizKey(quiz))
+        );
+
+        if (quizList.length === 0) {
+          alert("出題できる問題がありません！\n問題を追加するか、まだ覚えていない問題を確認してください。");
           return;
         }
-        quizList = parsed;
+
         shuffle(quizList);
         currentIndex = 0;
-        const current = quizList[currentIndex];
-        currentQuestion = current.question;
-        currentAnswer = current.answer;
-        speak("問題、" + currentQuestion, () => {
-          if (step === 1) {
-            setTimeout(() => {
-              if (step === 1) {
-                step = 2;
-                speakAnswer();
-              }
-            }, 3000);
-          }
-        });
-        displayDiv.innerHTML = "";
-        step = 1;
-        totalQuizCount++;
-        updateQuizCount();
+
+        startCurrentQuestion();
 
       } else if (step === 1) {
         pinponSound.currentTime = 0;
         pinponSound.play();
+
         setTimeout(() => {
           stopSpeaking();
         }, 500);
+
         step = 2;
         resetAutoAnswerTimeout(5000);
 
       } else if (step === 2) {
+        if (autoAnswerTimeout) {
+          clearTimeout(autoAnswerTimeout);
+          autoAnswerTimeout = null;
+        }
+
         speakAnswer();
 
       } else if (step === 3) {
         currentIndex++;
+
         if (currentIndex >= quizList.length) {
-          displayDiv.innerHTML = "<p>🎉 全問終了しました！</p>";
+          displayDiv.textContent = "🎉 全問終了しました！";
           step = 0;
+          currentQuestion = "";
+          currentAnswer = "";
+          updateLearnedButton();
           return;
         }
-        const current = quizList[currentIndex];
-        currentQuestion = current.question;
-        currentAnswer = current.answer;
-        displayDiv.innerHTML = "";
-        speak("問題、" + currentQuestion, () => {
-          if (step === 1) {
-            setTimeout(() => {
-              if (step === 1) {
-                step = 2;
-                speakAnswer();
-              }
-            }, 3000);
-          }
-        });
-        step = 1;
-        totalQuizCount++;
-        updateQuizCount();
+
+        startCurrentQuestion();
       }
     });
 
-    updateQuizCount();
-    updateTabQuizCounts(); // 初期表示でカウント更新
+    // 「覚えた！」ボタン
+    learnedBtn.addEventListener('click', () => {
+      if (!currentQuestion || step === 0) {
+        return;
+      }
 
+      const learnedQuiz = {
+        question: currentQuestion,
+        answer: currentAnswer
+      };
+
+      // 現在の問題を保存
+      saveLearnedQuestion(activeTabIndex, learnedQuiz);
+
+      // 読み上げとタイマーを停止
+      stopSpeaking();
+
+      if (autoAnswerTimeout) {
+        clearTimeout(autoAnswerTimeout);
+        autoAnswerTimeout = null;
+      }
+
+      // 現在の問題を出題リストから削除
+      quizList.splice(currentIndex, 1);
+
+      // タブ下の問題数を更新
+      updateTabQuizCounts();
+
+      // 画面から現在の問題を消して次の問題へ
+      displayDiv.innerHTML = "";
+
+      startCurrentQuestion();
+    });
+
+    // 初期表示
+    updateQuizCount();
+    updateTabQuizCounts();
+    updateLearnedButton();
+
+    // Service Worker
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('serviceWorker.js');
